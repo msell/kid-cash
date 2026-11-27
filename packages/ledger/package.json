@@ -1,0 +1,7 @@
+{
+  "name": "@kid-cash/ledger",
+  "private": true,
+  "type": "module",
+  "exports": { "./schema": "./src/schema.ts", "./types": "./src/types.ts" },
+  "dependencies": { "@livestore/livestore": "0.5.1" }
+}
