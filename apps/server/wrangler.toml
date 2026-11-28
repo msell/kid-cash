@@ -1,0 +1,16 @@
+name = "kid-cash"
+main = "src/index.ts"
+compatibility_date = "2026-11-27"
+compatibility_flags = ["nodejs_compat"]
+
+[[durable_objects.bindings]]
+name = "HOUSEHOLD_LEDGER"
+class_name = "HouseholdLedgerDO"
+
+[[durable_objects.bindings]]
+name = "SYNC_BACKEND_DO"
+class_name = "SyncBackendDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HouseholdLedgerDO", "SyncBackendDO"]
