@@ -1,4 +1,4 @@
-import type { AddKid, RecordMoney } from '@kid-cash/ledger/types'
+import type { AddKid, RecordAdjustment, RecordMoney } from '@kid-cash/ledger/types'
 import { maxEntryCents } from '@kid-cash/ledger/types'
 import type { CfTypes, SyncBackendRpcInterface } from '@livestore/sync-cf/cf-worker'
 
@@ -6,6 +6,7 @@ export type LedgerRequest =
   | { type: 'read' }
   | { type: 'addKid'; actor: string; data: AddKid }
   | { type: 'award' | 'spend'; actor: string; data: RecordMoney }
+  | { type: 'adjustment'; actor: string; data: RecordAdjustment }
 
 interface HouseholdLedgerBinding {
   __DURABLE_OBJECT_BRAND: never
@@ -43,12 +44,29 @@ export function parseKid(input: Record<string, unknown>): AddKid | undefined {
   }
 }
 
+function parseEntryFields({ id, kidId, amountCents, effectiveDate }: Record<string, unknown>) {
+  if (isId(id) && isId(kidId) && isMoney(amountCents) && isDate(effectiveDate)) {
+    return { id, kidId, amountCents, effectiveDate }
+  }
+}
+
 export function parseMoneyEntry(input: Record<string, unknown>): RecordMoney | undefined {
-  const { id, kidId, amountCents, effectiveDate, description = '' } = input
+  const entry = parseEntryFields(input)
+  const { description = '' } = input
+  if (entry && entry.amountCents > 0 && typeof description === 'string' && description.trim().length <= 200) {
+    return { ...entry, description: description.trim() }
+  }
+}
+
+export function parseAdjustment(input: Record<string, unknown>): RecordAdjustment | undefined {
+  const entry = parseEntryFields(input)
+  const { reason, referenceId } = input
   if (
-    isId(id) && isId(kidId) && isMoney(amountCents) && amountCents > 0 && isDate(effectiveDate) &&
-    typeof description === 'string' && description.trim().length <= 200
+    entry && entry.amountCents !== 0 && typeof reason === 'string' &&
+    reason.trim().length > 0 && reason.trim().length <= 200 &&
+    (referenceId === undefined ||
+      (typeof referenceId === 'string' && referenceId.length > 0 && referenceId.length <= 80))
   ) {
-    return { id, kidId, amountCents, effectiveDate, description: description.trim() }
+    return { ...entry, reason: reason.trim(), referenceId }
   }
 }

@@ -82,6 +82,8 @@ export class HouseholdLedgerDO extends DurableObject<Env> implements ClientDoWit
       } else {
         const entry = operation.data
         const kind = operation.type
+        const description = operation.type === 'adjustment' ? operation.data.reason : operation.data.description
+        const referenceId = operation.type === 'adjustment' ? operation.data.referenceId ?? null : null
         const amountCents = kind === 'spend' ? -entry.amountCents : entry.amountCents
         if (!store.query(tables.kids.where({ id: entry.kidId }).first())) {
           return errorResponse('Kid profile not found.', 404)
@@ -90,10 +92,14 @@ export class HouseholdLedgerDO extends DurableObject<Env> implements ClientDoWit
         if (existing && (
           existing.parentId !== actor || existing.kind !== kind || existing.kidId !== entry.kidId ||
           existing.amountCents !== amountCents ||
-          existing.description !== entry.description || existing.effectiveDate !== entry.effectiveDate
+          existing.description !== description || existing.effectiveDate !== entry.effectiveDate ||
+          existing.referenceId !== referenceId
         )) return errorResponse('This request ID was already used.', 409)
 
         if (!existing) {
+          if (referenceId && !store.query(tables.entries.where({ id: referenceId, kidId: entry.kidId }).first())) {
+            return errorResponse('Choose an earlier entry from this kid’s ledger.', 400)
+          }
           const balance = store.query(tables.entries.where({ kidId: entry.kidId }))
             .reduce((sum, entry) => sum + BigInt(entry.amountCents), 0n)
           const nextBalance = balance + BigInt(amountCents)
@@ -101,15 +107,26 @@ export class HouseholdLedgerDO extends DurableObject<Env> implements ClientDoWit
           if (nextBalance < -limit || nextBalance > limit) {
             return errorResponse(`This ${kind} would take the balance outside the supported range.`, 400)
           }
-          const record = kind === 'award' ? events.awardRecorded : events.spendRecorded
-          store.commit(record({ ...entry, ...attribution, amountCents }))
+          const data = {
+            id: entry.id, kidId: entry.kidId, effectiveDate: entry.effectiveDate,
+            ...attribution, amountCents, description,
+          }
+          if (kind === 'adjustment') {
+            store.commit(events.adjustmentRecorded({ ...data, referenceId }))
+          } else {
+            const record = kind === 'award' ? events.awardRecorded : events.spendRecorded
+            store.commit(record(data))
+          }
         }
       }
 
       await this.confirm(store)
     }
 
-    const entries = [...store.query(tables.entries.orderBy('effectiveDate', 'desc').orderBy('recordedAt', 'desc').orderBy('id', 'desc'))]
+    const entries = store.query(tables.entries.orderBy('effectiveDate', 'desc').orderBy('recordedAt', 'desc').orderBy('id', 'desc'))
+      .map(({ kind, description, referenceId, ...entry }) => kind === 'adjustment'
+        ? { ...entry, kind, reason: description, ...(referenceId ? { referenceId } : {}) }
+        : { ...entry, kind, description })
     const balances = new Map<string, bigint>()
     for (const entry of entries) {
       balances.set(entry.kidId, (balances.get(entry.kidId) ?? 0n) + BigInt(entry.amountCents))

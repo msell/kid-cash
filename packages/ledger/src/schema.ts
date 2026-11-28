@@ -20,6 +20,7 @@ export const tables = {
       kind: State.SQLite.text({ schema: Schema.Literals(ledgerEntryKinds) }),
       amountCents: State.SQLite.integer(),
       description: State.SQLite.text(),
+      referenceId: State.SQLite.text({ nullable: true, default: null }),
       effectiveDate: State.SQLite.text(),
       recordedAt: State.SQLite.text(),
       parentId: State.SQLite.text(),
@@ -56,6 +57,10 @@ export const events = {
     name: 'v1.AwardRecorded',
     schema: moneyEntry,
   }),
+  adjustmentRecorded: Events.synced({
+    name: 'v1.AdjustmentRecorded',
+    schema: Schema.Struct({ ...moneyEntry.fields, referenceId: Schema.NullOr(Schema.String) }),
+  }),
   spendRecorded: Events.synced({
     name: 'v1.SpendRecorded',
     schema: moneyEntry,
@@ -81,6 +86,7 @@ const materializers = State.SQLite.materializers(events, {
     ]
   },
   'v1.AwardRecorded': (award) => tables.entries.insert({ ...award, kind: 'award' }),
+  'v1.AdjustmentRecorded': (adjustment) => tables.entries.insert({ ...adjustment, kind: 'adjustment' }),
   'v1.SpendRecorded': (spend) => tables.entries.insert({ ...spend, kind: 'spend' }),
 })
 

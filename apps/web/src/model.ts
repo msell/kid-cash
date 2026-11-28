@@ -1,25 +1,31 @@
 import { Effect, Schema } from 'effect'
 import { Command, Runtime, Update } from 'foldkit'
 import { defineMessageUnion } from 'foldkit/message'
-import { ledgerEntryKinds, maxEntryCents } from '@kid-cash/ledger/types'
+import { moneyEntryKinds, maxEntryCents } from '@kid-cash/ledger/types'
 import * as api from './api'
 
 const Text = Schema.String
 const Household = Schema.Struct({ id: Text, name: Text })
+const EntryFields = {
+  id: Text, kidId: Text, amountCents: Schema.Int, effectiveDate: Text, recordedAt: Text, parentId: Text,
+}
 const Ledger = Schema.Struct({
   kids: Schema.Array(Schema.Struct({ id: Text, name: Text, balanceCents: Schema.Int })),
-  entries: Schema.Array(Schema.Struct({
-    id: Text, kidId: Text, kind: Schema.Literals(ledgerEntryKinds),
-    amountCents: Schema.Int, description: Text, effectiveDate: Text, recordedAt: Text, parentId: Text,
-  })),
+  entries: Schema.Array(Schema.Union([
+    Schema.Struct({ ...EntryFields, kind: Schema.Literals(moneyEntryKinds), description: Text }),
+    Schema.Struct({
+      ...EntryFields, kind: Schema.Literal('adjustment'), reason: Text, referenceId: Schema.optionalKey(Text),
+    }),
+  ])),
 })
 const Dashboard = Schema.Struct({
   parentId: Schema.NullOr(Text),
   household: Schema.NullOr(Household),
   ledger: Schema.NullOr(Ledger),
 })
-const Field = Schema.Literals(['email', 'code', 'householdName', 'kidName', 'amount', 'description', 'effectiveDate'])
-const Action = Schema.Literals(['load', 'sendCode', 'verifyCode', 'signOut', 'createHousehold', 'addKid', 'award', 'spend'])
+const Field = Schema.Literals(['email', 'code', 'householdName', 'kidName', 'amount', 'description', 'effectiveDate', 'referenceId'])
+const forms = ['addKid', 'award', 'spend', 'adjustment'] as const
+const Action = Schema.Literals(['load', 'sendCode', 'verifyCode', 'signOut', 'createHousehold', ...forms])
 
 export const Model = Schema.Struct({
   stage: Schema.Literals(['loading', 'email', 'code', 'household', 'dashboard']),
@@ -30,8 +36,9 @@ export const Model = Schema.Struct({
   kidName: Text,
   amount: Text,
   description: Text,
+  referenceId: Text,
   selectedId: Text,
-  form: Schema.Literals(['none', 'addKid', 'award', 'spend']),
+  form: Schema.Literals(['none', ...forms]),
   writeId: Text,
   effectiveDate: Text,
   pending: Schema.Boolean,
@@ -45,7 +52,7 @@ export const Message = defineMessageUnion({
   Submitted: { action: Action },
   ChangedEmail: {},
   SelectedKid: { id: Text },
-  OpenedForm: { form: Schema.Literals(['addKid', 'award', 'spend']), id: Text },
+  OpenedForm: { form: Schema.Literals(forms), id: Text },
   ClosedForm: {},
   Loaded: Dashboard.fields,
   SentCode: {},
@@ -59,7 +66,7 @@ export type Message = typeof Message.Type
 const blank: Model = {
   stage: 'loading', parentId: null, household: null, ledger: null,
   email: '', code: '', householdName: '', kidName: '', amount: '', description: '',
-  selectedId: '', form: 'none', writeId: '', effectiveDate: '', pending: false, error: '', status: '',
+  referenceId: '', selectedId: '', form: 'none', writeId: '', effectiveDate: '', pending: false, error: '', status: '',
 }
 
 export function parseCents(input: string): number | undefined {
@@ -114,16 +121,21 @@ const Run = Command.define('Run', {
             return Message.SavedLedger({ ledger })
           }
           case 'award':
-          case 'spend': {
+          case 'spend':
+          case 'adjustment': {
             const amountCents = parseCents(model.amount)
             if (!model.household || amountCents === undefined) throw new Error('Could not record this entry.')
-            const ledger = await api.recordMoney(model.household.id, action, {
+            const entry = {
               id: model.writeId,
               effectiveDate: model.effectiveDate,
               kidId: model.selectedId,
               amountCents,
-              description: model.description.trim(),
-            })
+            }
+            const ledger = action === 'adjustment'
+              ? await api.recordAdjustment(model.household.id, {
+                ...entry, reason: model.description.trim(), referenceId: model.referenceId || undefined,
+              })
+              : await api.recordMoney(model.household.id, action, { ...entry, description: model.description.trim() })
             return Message.SavedLedger({ ledger })
           }
         }
@@ -153,7 +165,10 @@ export const update = (model: Model, message: Message) =>
       ) {
         return { model: { ...model, error: 'Enter a valid USD amount with up to two decimal places.' } }
       }
-      const write = action === 'award' || action === 'spend' || action === 'addKid'
+      if (action === 'adjustment' && (!amount || !model.description.trim())) {
+        return { model: { ...model, error: 'Enter a nonzero USD amount and a reason for the adjustment.' } }
+      }
+      const write = action === 'award' || action === 'spend' || action === 'addKid' || action === 'adjustment'
       const next = {
         ...model, pending: true, error: '', status: '',
         ...(write ? {
@@ -167,7 +182,7 @@ export const update = (model: Model, message: Message) =>
     SelectedKid: ({ id }) => ({ model: { ...model, selectedId: id, form: 'none', error: '', status: '' } }),
     OpenedForm: ({ form, id }) => ({
       model: {
-        ...model, form, selectedId: id || model.selectedId, kidName: '', amount: '', description: '',
+        ...model, form, selectedId: id || model.selectedId, kidName: '', amount: '', description: '', referenceId: '',
         error: '', status: '', writeId: '', effectiveDate: form === 'addKid' ? '' : localDate(),
       },
     }),
