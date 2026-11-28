@@ -2,7 +2,7 @@
 
 **What to build:** A parent records spending from the dashboard and can add context to awards and spends.
 
-**Blocked by:** 01 — Sign in and record the first award
+**Blocked by:** None. [Ticket 01](01-first-award.md) is resolved.
 
 **Status:** ready-for-agent
 
