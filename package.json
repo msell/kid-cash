@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "pnpm --parallel --filter './apps/*' dev",
     "build": "pnpm -r build",
-    "typecheck": "tsc --noEmit -p apps/server && tsc --noEmit -p apps/web"
+    "typecheck": "tsc --noEmit -p apps/server && tsc --noEmit -p apps/web",
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
     "@types/node": "^24.0.0",
     "typescript": "^5.9.3"
   }

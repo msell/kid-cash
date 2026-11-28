@@ -2,6 +2,6 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   server: {
-    proxy: { '/api': 'http://127.0.0.1:8787' },
+    proxy: { '/api': process.env.KID_CASH_API_PROXY ?? 'http://127.0.0.1:8787' },
   },
 })

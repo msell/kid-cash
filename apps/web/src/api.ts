@@ -5,6 +5,8 @@ const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 let supabase: ReturnType<typeof createClient> | undefined
 
+class SignInRequired extends Error {}
+
 function auth() {
   if (!url || !key) throw new Error('Supabase is not configured for this app.')
   supabase ??= createClient(url, key)
@@ -25,6 +27,7 @@ async function request<T>(path = '', body?: object, base = '/api/households'): P
   }).catch(() => {
     throw new Error('Could not reach Kid Cash. Check your connection and try again.')
   })
+  if (response.status === 401) throw new SignInRequired('Sign in to continue.')
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     throw new Error(body?.error ?? 'Could not complete this request. Try again.')
@@ -48,14 +51,21 @@ export async function signOut() {
 }
 
 export async function loadDashboard() {
+  const signedOut = { parentId: null, household: null, ledger: null, parents: [] }
   const { data: { session }, error } = await auth().getSession()
   if (error) throw new Error(error.message)
-  if (!session) return { parentId: null, household: null, ledger: null, parents: [] }
-  const household = await request<Household | null>()
-  const [ledger, parents] = household
-    ? await Promise.all([request<HouseholdLedger>(`/${household.id}`), loadParents(household.id)])
-    : [null, []]
-  return { parentId: session.user.id, household, ledger, parents }
+  if (!session) return signedOut
+  try {
+    const household = await request<Household | null>()
+    const [ledger, parents] = household
+      ? await Promise.all([request<HouseholdLedger>(`/${household.id}`), loadParents(household.id)])
+      : [null, []]
+    return { parentId: session.user.id, household, ledger, parents }
+  } catch (error) {
+    if (!(error instanceof SignInRequired)) throw error
+    await signOut()
+    return signedOut
+  }
 }
 
 export const createHousehold = (name: string) => request<Household>('', { name })

@@ -22,3 +22,14 @@ Open [Kid Cash](http://localhost:5173). When you request a sign-in code, open th
 `pnpm typecheck` checks both apps. `pnpm build` creates a web bundle and runs a Wrangler dry run.
 
 The web app sends ledger requests to the Worker over the same origin. Wrangler runs the household LiveStore and its sync backend in separate SQLite-backed Durable Objects. The Worker verifies the Supabase session and current membership before forwarding a household request. The browser only shows Saved once LiveStore confirms the event from the sync backend.
+
+## Browser tests
+
+With Docker running and the Supabase CLI installed, install Chromium once and run the Playwright suite from the repository root.
+
+```sh
+pnpm exec playwright install chromium
+pnpm test:e2e
+```
+
+Each run starts its own Supabase project, applies the repository migrations to an empty database, and gives Wrangler a temporary storage directory. The tests sign in with codes captured by the local mail inbox. The suite stops the test stack after the run. It uses ports 4173, 48787, 55420, 55421, 55422, and 55424.
