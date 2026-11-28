@@ -6,8 +6,11 @@ import { makeDurableObject } from '@livestore/sync-cf/cf-worker'
 import { handleSyncUpdateRpc } from '@livestore/sync-cf/client'
 import { Effect, Option, Stream } from 'effect'
 import { events, schema, tables } from '@kid-cash/ledger/schema'
-import type { HouseholdLedger } from '@kid-cash/ledger/types'
-import { errorResponse, type Env, type LedgerRequest } from './contracts'
+import type { HouseholdLedger, SharedLedger } from '@kid-cash/ledger/types'
+import { errorResponse, parentClient, type Env, type LedgerRequest, type ParentSession } from './contracts'
+
+const shareIsActive = ({ expiresAt }: { expiresAt: string | null }) =>
+  expiresAt === null || Date.parse(expiresAt) > Date.now()
 
 export class SyncBackendDO extends makeDurableObject({ enabledTransports: new Set(['do-rpc']) }) {}
 
@@ -37,10 +40,10 @@ export class HouseholdLedgerDO extends DurableObject<Env> implements ClientDoWit
     await handleSyncUpdateRpc(this.ctx, payload)
   }
 
-  run(householdId: string, operation: LedgerRequest): Promise<Response> {
+  run(householdId: string, operation: LedgerRequest, session?: ParentSession): Promise<Response> {
     // Serialize admission and snapshots. Sync callbacks run independently so the
     // sync backend can acknowledge the write while its request is waiting.
-    const response = this.work.then(() => this.execute(householdId, operation))
+    const response = this.work.then(() => this.execute(householdId, operation, session))
     this.work = response.catch(() => undefined)
     return response
   }
@@ -62,12 +65,74 @@ export class HouseholdLedgerDO extends DurableObject<Env> implements ClientDoWit
     this.confirmedHead = head.global
   }
 
-  private async execute(householdId: string, operation: LedgerRequest): Promise<Response> {
+  private async execute(householdId: string, operation: LedgerRequest, session?: ParentSession): Promise<Response> {
+    if (operation.type === 'removeParent') {
+      if (!session) return errorResponse('Sign in to continue.', 401)
+      const { error } = await parentClient(this.env, session.token)
+        .rpc('remove_parent', { household: householdId, member: operation.parentId })
+      if (error?.code === '42501') return errorResponse('Only the household owner can manage parents.', 403)
+      return error ? errorResponse('Could not remove the parent. Try again.', 503) : Response.json(null)
+    }
+
     const store = await this.getStore(householdId)
     await this.confirm(store)
 
-    if (operation.type !== 'read') {
-      const { actor } = operation
+    if (operation.type === 'readShare') {
+      const share = store.query(tables.kidShares.where({ tokenHash: operation.tokenHash }).first())
+      if (!share || !shareIsActive(share)) {
+        return errorResponse('This share link is unavailable.', 404)
+      }
+      const kid = store.query(tables.kids.where({ id: share.kidId }).first())
+      if (!kid || store.query(tables.archivedKids.where({ kidId: kid.id }).first())) {
+        return errorResponse('This share link is unavailable.', 404)
+      }
+      const entries = store.query(tables.entries.where({ kidId: kid.id })
+        .orderBy('effectiveDate', 'desc').orderBy('recordedAt', 'desc').orderBy('id', 'desc'))
+      return Response.json({
+        name: kid.name,
+        balanceCents: Number(entries.reduce((sum, entry) => sum + BigInt(entry.amountCents), 0n)),
+        entries: entries.map(({ kind, amountCents, effectiveDate, description }) => ({
+          kind, amountCents, effectiveDate,
+          ...((kind === 'award' || kind === 'spend') && description ? { description } : {}),
+        })),
+      } satisfies SharedLedger)
+    }
+
+    if (!session) return errorResponse('Sign in to continue.', 401)
+    // The Worker checks access before routing. Recheck after waiting for
+    // earlier ledger operations, including any queued membership removal.
+    const { data, error } = await parentClient(this.env, session.token)
+      .from('household_members').select('parent_id')
+      .eq('parent_id', session.parentId).eq('household_id', householdId).maybeSingle()
+    if (error) return errorResponse('Could not check household access. Try again.', 503)
+    if (!data) return errorResponse('You do not have access to this household.', 403)
+
+    if ('kidId' in operation) {
+      const { kidId } = operation
+      if (!store.query(tables.kids.where({ id: kidId }).first())) {
+        return errorResponse('Kid profile not found.', 404)
+      }
+      const archived = store.query(tables.archivedKids.where({ kidId }).first())
+      switch (operation.type) {
+        case 'archive':
+          if (!archived) store.commit(events.kidArchived({ kidId }))
+          break
+        case 'restore':
+          if (archived) store.commit(events.kidRestored({ kidId }))
+          break
+        case 'revokeShare':
+          if (store.query(tables.kidShares.where({ kidId }).first())) {
+            store.commit(events.kidShareRevoked({ kidId }))
+          }
+          break
+        case 'createShare':
+          if (archived) return errorResponse('Restore this kid profile before sharing it.', 409)
+          store.commit(events.kidShareCreated({ kidId, tokenHash: operation.tokenHash, expiresAt: operation.expiresAt }))
+          break
+      }
+      await this.confirm(store)
+    } else if (operation.type !== 'read') {
+      const actor = session.parentId
       const attribution = { parentId: actor, recordedAt: new Date().toISOString() }
 
       if (operation.type === 'addKid') {
@@ -97,6 +162,9 @@ export class HouseholdLedgerDO extends DurableObject<Env> implements ClientDoWit
         )) return errorResponse('This request ID was already used.', 409)
 
         if (!existing) {
+          if (store.query(tables.archivedKids.where({ kidId: entry.kidId }).first())) {
+            return errorResponse('Restore this kid profile before recording an entry.', 409)
+          }
           if (referenceId && !store.query(tables.entries.where({ id: referenceId, kidId: entry.kidId }).first())) {
             return errorResponse('Choose an earlier entry from this kid’s ledger.', 400)
           }
@@ -131,8 +199,13 @@ export class HouseholdLedgerDO extends DurableObject<Env> implements ClientDoWit
     for (const entry of entries) {
       balances.set(entry.kidId, (balances.get(entry.kidId) ?? 0n) + BigInt(entry.amountCents))
     }
+    const archivedKids = new Set(store.query(tables.archivedKids).map(({ kidId }) => kidId))
+    const shares = new Map(store.query(tables.kidShares)
+      .filter(shareIsActive)
+      .map(({ kidId, expiresAt }) => [kidId, expiresAt]))
     const kids = store.query(tables.kids.orderBy('name', 'asc').orderBy('id', 'asc')).map(({ id, name }) => ({
       id, name, balanceCents: Number(balances.get(id) ?? 0n),
+      archived: archivedKids.has(id), shareExpiresAt: shares.get(id),
     }))
     return Response.json({ kids, entries } satisfies HouseholdLedger)
   }

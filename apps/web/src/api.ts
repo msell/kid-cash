@@ -1,19 +1,20 @@
 import { createClient } from '@supabase/supabase-js'
-import type { AddKid, Household, HouseholdLedger, RecordAdjustment, RecordMoney } from '@kid-cash/ledger/types'
+import type { AddKid, Household, HouseholdLedger, Parent, RecordAdjustment, RecordMoney, ShareDuration, SharedLedger } from '@kid-cash/ledger/types'
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
-const supabase = url && key ? createClient(url, key) : undefined
+let supabase: ReturnType<typeof createClient> | undefined
 
 function auth() {
-  if (!supabase) throw new Error('Supabase is not configured for this app.')
+  if (!url || !key) throw new Error('Supabase is not configured for this app.')
+  supabase ??= createClient(url, key)
   return supabase.auth
 }
 
-async function request<T>(path = '', body?: object): Promise<T> {
+async function request<T>(path = '', body?: object, base = '/api/households'): Promise<T> {
   const { data: { session }, error } = await auth().getSession()
   if (error || !session) throw new Error('Your session has expired. Sign in again to continue.')
-  const response = await fetch(`/api/households${path}`, {
+  const response = await fetch(base + path, {
     method: body ? 'POST' : 'GET',
     headers: {
       Authorization: `Bearer ${session.access_token}`,
@@ -49,10 +50,12 @@ export async function signOut() {
 export async function loadDashboard() {
   const { data: { session }, error } = await auth().getSession()
   if (error) throw new Error(error.message)
-  if (!session) return { parentId: null, household: null, ledger: null }
+  if (!session) return { parentId: null, household: null, ledger: null, parents: [] }
   const household = await request<Household | null>()
-  const ledger = household ? await request<HouseholdLedger>(`/${household.id}`) : null
-  return { parentId: session.user.id, household, ledger }
+  const [ledger, parents] = household
+    ? await Promise.all([request<HouseholdLedger>(`/${household.id}`), loadParents(household.id)])
+    : [null, []]
+  return { parentId: session.user.id, household, ledger, parents }
 }
 
 export const createHousehold = (name: string) => request<Household>('', { name })
@@ -62,3 +65,28 @@ export const recordMoney = (householdId: string, kind: 'award' | 'spend', entry:
 
 export const recordAdjustment = (householdId: string, entry: RecordAdjustment) =>
   request<HouseholdLedger>(`/${householdId}/adjustments`, entry)
+
+export const loadParents = (householdId: string) => request<Parent[]>(`/${householdId}/parents`)
+export const inviteParent = (householdId: string, email: string) =>
+  request<{ token: string }>(`/${householdId}/invitations`, { email })
+export const acceptInvitation = (invitation: string) => request<null>('', { invitation }, '/api/parent-invitation')
+export const removeParent = (householdId: string, parentId: string) =>
+  request<null>(`/${householdId}/remove-parent`, { parentId })
+
+export const shareKid = (householdId: string, kidId: string, duration: ShareDuration) =>
+  request<{ token: string; ledger: HouseholdLedger }>(`/${householdId}/share`, { kidId, duration })
+export const revokeShare = (householdId: string, kidId: string) =>
+  request<HouseholdLedger>(`/${householdId}/revoke-share`, { kidId })
+export const setArchived = (householdId: string, kidId: string, action: 'archive' | 'restore') =>
+  request<HouseholdLedger>(`/${householdId}/${action}`, { kidId })
+
+export async function loadSharedLedger(token: string): Promise<SharedLedger> {
+  const response = await fetch('/api/shared-ledger', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }),
+    cache: 'no-store',
+  })
+  if (!response.ok) {
+    throw new Error(response.status === 404 ? 'This share link is unavailable.' : 'Could not load the shared ledger. Try again.')
+  }
+  return response.json()
+}

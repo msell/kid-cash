@@ -12,6 +12,19 @@ export const tables = {
       effectiveDate: State.SQLite.text(),
     },
   }),
+  archivedKids: State.SQLite.table({
+    name: 'archived_kids',
+    columns: { kidId: State.SQLite.text({ primaryKey: true }) },
+  }),
+  kidShares: State.SQLite.table({
+    name: 'kid_shares',
+    columns: {
+      kidId: State.SQLite.text({ primaryKey: true }),
+      tokenHash: State.SQLite.text(),
+      expiresAt: State.SQLite.text({ nullable: true }),
+    },
+    indexes: [{ name: 'kid_shares_by_token', columns: ['tokenHash'] }],
+  }),
   entries: State.SQLite.table({
     name: 'entries',
     columns: {
@@ -53,6 +66,24 @@ export const events = {
       ...attribution,
     }),
   }),
+  kidArchived: Events.synced({
+    name: 'v1.KidArchived',
+    schema: Schema.Struct({ kidId: Schema.String }),
+  }),
+  kidRestored: Events.synced({
+    name: 'v1.KidRestored',
+    schema: Schema.Struct({ kidId: Schema.String }),
+  }),
+  kidShareCreated: Events.synced({
+    name: 'v1.KidShareCreated',
+    schema: Schema.Struct({
+      kidId: Schema.String, tokenHash: Schema.String, expiresAt: Schema.NullOr(Schema.String),
+    }),
+  }),
+  kidShareRevoked: Events.synced({
+    name: 'v1.KidShareRevoked',
+    schema: Schema.Struct({ kidId: Schema.String }),
+  }),
   awardRecorded: Events.synced({
     name: 'v1.AwardRecorded',
     schema: moneyEntry,
@@ -85,6 +116,16 @@ const materializers = State.SQLite.materializers(events, {
       }),
     ]
   },
+  'v1.KidArchived': ({ kidId }) => [
+    tables.archivedKids.insert({ kidId }),
+    tables.kidShares.delete().where({ kidId }),
+  ],
+  'v1.KidRestored': ({ kidId }) => tables.archivedKids.delete().where({ kidId }),
+  'v1.KidShareCreated': (share) => [
+    tables.kidShares.delete().where({ kidId: share.kidId }),
+    tables.kidShares.insert(share),
+  ],
+  'v1.KidShareRevoked': ({ kidId }) => tables.kidShares.delete().where({ kidId }),
   'v1.AwardRecorded': (award) => tables.entries.insert({ ...award, kind: 'award' }),
   'v1.AdjustmentRecorded': (adjustment) => tables.entries.insert({ ...adjustment, kind: 'adjustment' }),
   'v1.SpendRecorded': (spend) => tables.entries.insert({ ...spend, kind: 'spend' }),

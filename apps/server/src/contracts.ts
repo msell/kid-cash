@@ -1,16 +1,25 @@
+import { createClient } from '@supabase/supabase-js'
 import type { AddKid, RecordAdjustment, RecordMoney } from '@kid-cash/ledger/types'
 import { maxEntryCents } from '@kid-cash/ledger/types'
 import type { CfTypes, SyncBackendRpcInterface } from '@livestore/sync-cf/cf-worker'
 
 export type LedgerRequest =
   | { type: 'read' }
-  | { type: 'addKid'; actor: string; data: AddKid }
-  | { type: 'award' | 'spend'; actor: string; data: RecordMoney }
-  | { type: 'adjustment'; actor: string; data: RecordAdjustment }
+  | { type: 'removeParent'; parentId: string }
+  | { type: 'readShare'; tokenHash: string }
+  | { type: 'createShare'; kidId: string; tokenHash: string; expiresAt: string | null }
+  | { type: 'revokeShare'; kidId: string }
+  | { type: 'archive'; kidId: string }
+  | { type: 'restore'; kidId: string }
+  | { type: 'addKid'; data: AddKid }
+  | { type: 'award' | 'spend'; data: RecordMoney }
+  | { type: 'adjustment'; data: RecordAdjustment }
+
+export type ParentSession = { token: string; parentId: string }
 
 interface HouseholdLedgerBinding {
   __DURABLE_OBJECT_BRAND: never
-  run(householdId: string, operation: LedgerRequest): Promise<Response>
+  run(householdId: string, operation: LedgerRequest, session?: ParentSession): Promise<Response>
 }
 
 export type Env = {
@@ -69,4 +78,16 @@ export function parseAdjustment(input: Record<string, unknown>): RecordAdjustmen
   ) {
     return { ...entry, reason: reason.trim(), referenceId }
   }
+}
+
+export async function hashShareToken(token: string) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+}
+
+export function parentClient(env: Env, token: string) {
+  return createClient(env.SUPABASE_URL, env.SUPABASE_PUBLISHABLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  })
 }

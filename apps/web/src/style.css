@@ -101,3 +101,5 @@ input, select {
 }
 .ledger small { display: block; }
 .entry-amount { white-space: nowrap; font-weight: 650; font-variant-numeric: tabular-nums; }
+
+.link-field { display: grid; gap: .35rem; margin-top: .85rem; }

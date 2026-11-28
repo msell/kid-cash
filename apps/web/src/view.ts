@@ -1,4 +1,4 @@
-import type { LedgerEntry } from '@kid-cash/ledger/types'
+import { shareDurations, type LedgerEntry } from '@kid-cash/ledger/types'
 import type { Document, HtmlBuilder } from 'foldkit/html'
 import { localDate, Message, type Model } from './model'
 
@@ -11,6 +11,7 @@ function formatMoney(cents: number) {
 const entryLabels = { opening: 'Opening balance', award: 'Award', spend: 'Spend', adjustment: 'Adjustment' }
 const entryNote = (entry: LedgerEntry) => entry.kind === 'adjustment' ? entry.reason : entry.description
 const calendar = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
+const displayDate = (date: string) => calendar.format(new Date(`${date}T00:00:00Z`))
 
 export function view(model: Model, h: HtmlBuilder<Message>): Document {
   const edit = (field: Parameters<typeof Message.Edited>[0]['field']) =>
@@ -24,6 +25,13 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
   const error = model.error ? h.p([h.Class('error'), h.Role('alert')], [model.error]) : ''
   const notice = h.p([h.Class('notice'), h.Role('status')], [model.status])
   const signOut = button('Sign out', Message.Submitted({ action: 'signOut' }), true)
+
+  const action = (name: Parameters<typeof Message.Submitted>[0]['action'], targetId?: string) =>
+    Message.Submitted({ action: name, ...(targetId ? { targetId } : {}) })
+  const linkField = (id: string, label: string, link: string) => h.div([h.Class('link-field')], [
+    h.label([h.For(id)], [label]),
+    h.input([h.Id(id), h.Attribute('readonly', ''), h.Value(link)]),
+  ])
 
   let content
   switch (model.stage) {
@@ -45,6 +53,7 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
             h.Id('email'), h.Type('email'), h.Attribute('autocomplete', 'email'),
             h.Required(true), h.Disabled(model.pending), h.Value(model.email), edit('email'),
           ]),
+          model.invitation ? h.p([], ['Sign in with the email address that received the invitation.']) : '',
           error,
           submit('Send sign-in code'),
         ]),
@@ -66,8 +75,37 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
         ]),
       ])
       break
+    case 'shared': {
+      const shared = model.sharedLedger
+      content = shared ? h.section([h.Class('card ledger')], [
+        h.h1([], [`${shared.name}’s ledger`]),
+        h.p([h.Class('balance')], [formatMoney(shared.balanceCents)]),
+        shared.entries.length ? h.ul([], shared.entries.map((entry) =>
+          h.li([], [
+            h.div([], [
+              h.strong([], [entryLabels[entry.kind]]),
+              entry.description ? h.p([], [entry.description]) : '',
+              h.small([], [displayDate(entry.effectiveDate)]),
+            ]),
+            h.span([h.Class('entry-amount')], [formatMoney(entry.amountCents)]),
+          ]),
+        )) : h.p([], ['No entries yet.']),
+      ]) : h.section([h.Class('card narrow')], [
+        h.h1([], [model.pending ? 'Loading shared ledger…' : 'Shared ledger']),
+        error,
+        model.pending ? '' : button('Try again', action('load'), true),
+      ])
+      break
+    }
     case 'household':
-      content = h.section([h.Class('card narrow')], [
+      content = model.invitation ? h.section([h.Class('card narrow')], [
+        h.h1([], ['Join a household']),
+        error,
+        h.div([h.Class('actions')], [
+          button('Accept invitation', action('acceptInvitation')),
+          button('Dismiss invitation', Message.DismissedInvitation(), true),
+        ]),
+      ]) : h.section([h.Class('card narrow')], [
         h.h1([], ['Create your household']),
         h.form([h.OnSubmit(Message.Submitted({ action: 'createHousehold' }))], [
           h.label([h.For('household-name')], ['Household name']),
@@ -82,6 +120,8 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
       break
     case 'dashboard': {
       const kids = model.ledger?.kids ?? []
+      const activeKids = kids.filter(({ archived }) => !archived)
+      const archivedKids = kids.filter(({ archived }) => archived)
       const kid = kids.find(({ id }) => id === model.selectedId)
       const entries = model.ledger?.entries.filter(({ kidId }) => kidId === kid?.id) ?? []
       const moneyInput = h.input([
@@ -95,7 +135,6 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
       }
       const adjustment = model.form === 'adjustment'
       const entryForm = model.form === 'none' || model.form === 'addKid' ? entryForms.award : entryForms[model.form]
-      const displayDate = (date: string) => calendar.format(new Date(`${date}T00:00:00Z`))
       const form = model.form === 'none' ? '' : h.section([h.Class('card')], [
         h.h2([], [model.form === 'addKid' ? 'Add a kid' : entryForm.heading]),
         h.form([h.OnSubmit(Message.Submitted({ action: model.form }))], model.form === 'addKid' ? [
@@ -137,11 +176,15 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
       content = h.div([], [
         h.div([h.Class('heading')], [
           h.h1([], [model.household?.name ?? 'Household']),
-          button('Add a kid', Message.OpenedForm({ form: 'addKid', id: '' })),
+          h.div([h.Class('actions')], [
+            button('Refresh household', action('refresh'), true),
+            button('Add a kid', Message.OpenedForm({ form: 'addKid', id: '' })),
+          ]),
         ]),
         notice,
+        model.invitation ? h.p([], ['You already belong to a household. Sign out to use an invitation for a different email.']) : '',
         model.form === 'none' ? error : '',
-        h.section([h.Class('kids'), h.AriaLabel('Kid profiles')], kids.map((profile) =>
+        h.section([h.Class('kids'), h.AriaLabel('Kid profiles')], activeKids.map((profile) =>
           h.article([h.Class('card kid')], [
             h.button([
               h.Type('button'), h.Class('kid-name'), h.Disabled(model.pending),
@@ -155,15 +198,27 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
             ]),
           ]),
         )),
-        kids.length === 0 && model.form === 'none'
+        activeKids.length === 0 && model.form === 'none'
           ? h.p([h.Class('muted')], ['Add a kid to start tracking their balance.'])
           : '',
+        archivedKids.length ? h.section([h.Class('card')], [
+          h.h2([], ['Archived kids']),
+          h.div([h.Class('actions')], archivedKids.map((profile) =>
+            button(profile.name, Message.SelectedKid({ id: profile.id }), true),
+          )),
+        ]) : '',
         adjustment ? '' : form,
         kid ? h.section([h.Class('card ledger')], [
           h.div([h.Class('heading')], [
             h.h2([], [`${kid.name}’s ledger`]),
-            adjustment ? '' : button('Adjust balance', Message.OpenedForm({ form: 'adjustment', id: kid.id }), true),
+            kid.archived
+              ? button('Restore profile', action('restore'), true)
+              : h.div([h.Class('actions')], [
+                adjustment ? '' : button('Adjust balance', Message.OpenedForm({ form: 'adjustment', id: kid.id }), true),
+                button('Archive profile', action('archive'), true),
+              ]),
           ]),
+          kid.archived ? h.p([h.Class('balance')], [formatMoney(kid.balanceCents)]) : '',
           adjustment ? form : '',
           entries.length === 0 ? h.p([h.Class('muted')], ['No entries yet.']) : h.ul([], entries.map((entry) =>
             h.li([h.Id(`entry-${entry.id}`)], [
@@ -172,13 +227,47 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
                 entryNote(entry) ? h.p([], [entryNote(entry)]) : '',
                 h.small([], [
                   displayDate(entry.effectiveDate),
-                  entry.parentId === model.parentId ? ' · Recorded by you' : ` · Parent ${entry.parentId}`,
+                  entry.parentId === model.parentId ? ' · Recorded by you'
+                    : ` · Recorded by ${model.parents.find(({ id }) => id === entry.parentId)?.email ?? entry.parentId}`,
                 ]),
                 entry.kind === 'adjustment' && entry.referenceId ? h.a([h.Href(`#entry-${entry.referenceId}`)], ['View linked entry']) : '',
               ]),
               h.span([h.Class('entry-amount')], [formatMoney(entry.amountCents)]),
             ]),
           )),
+        ]) : '',
+        kid && !kid.archived ? h.section([h.Class('card')], [
+          h.h2([], ['Share ledger']),
+          kid.shareExpiresAt === null ? h.p([], ['Link active with no expiration.']) :
+            kid.shareExpiresAt ? h.p([], [`Link expires ${new Date(kid.shareExpiresAt).toLocaleString()}.`]) : '',
+          h.form([h.OnSubmit(action('createShare'))], [
+            h.label([h.For('share-duration')], ['Link validity']),
+            h.select([h.Id('share-duration'), h.Disabled(model.pending), edit('shareDuration')], [
+              ...shareDurations.map(({ value, label }) =>
+                h.option([h.Value(value), h.Selected(value === model.shareDuration)], [label]),
+              ),
+            ]),
+            h.div([h.Class('actions')], [
+              submit(kid.shareExpiresAt === undefined ? 'Create share link' : 'Replace share link'),
+              kid.shareExpiresAt === undefined ? '' : button('Revoke share link', action('revokeShare'), true),
+            ]),
+          ]),
+          model.shareLink ? linkField('share-link', 'Copy this share link', model.shareLink) : '',
+        ]) : '',
+        model.household?.owner ? h.section([h.Class('card')], [
+          h.h2([], ['Household parents']),
+          ...model.parents.filter(({ active, owner }) => active && !owner).map(({ id, email }) =>
+            h.div([h.Class('heading')], [h.span([], [email]), button('Remove access', action('removeParent', id), true)]),
+          ),
+          h.form([h.OnSubmit(action('inviteParent'))], [
+            h.label([h.For('invite-email')], ['Parent’s email']),
+            h.input([
+              h.Id('invite-email'), h.Type('email'), h.Required(true), h.Disabled(model.pending),
+              h.Value(model.inviteEmail), edit('inviteEmail'),
+            ]),
+            submit('Create invitation'),
+          ]),
+          model.inviteLink ? linkField('invite-link', 'Send this seven-day invitation link to the parent', model.inviteLink) : '',
         ]) : '',
       ])
     }
