@@ -15,6 +15,7 @@ button:disabled { cursor: wait; opacity: .65; }
 
 .masthead {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-12);
@@ -24,7 +25,7 @@ button:disabled { cursor: wait; opacity: .65; }
 }
 
 .brand {
-  font: var(--fs-lg)/var(--lh-tight) var(--font-brand);
+  font: var(--fs-lg)/var(--lh-tight) "Fontdiner Swanky", var(--font-display);
   letter-spacing: var(--tracking-brand);
 }
 
@@ -162,3 +163,28 @@ input, select {
 .entry-amount { white-space: nowrap; font-weight: 700; }
 
 .link-field { display: grid; gap: var(--space-4); margin-top: var(--space-12); }
+
+.masthead-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-12); }
+
+.theme-toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  border: var(--stroke-thin) solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--paper);
+  overflow: hidden;
+}
+
+.theme-toggle button {
+  display: grid;
+  place-items: center;
+  min-width: var(--tap);
+  min-height: var(--tap);
+  padding: var(--space-8);
+  border: 0;
+  background: transparent;
+}
+
+.theme-toggle button + button { border-inline-start: var(--stroke-thin) solid var(--line); }
+.theme-toggle button[aria-pressed="true"] { background: var(--accent-4); }
+.theme-toggle button:focus-visible { outline-offset: -3px; }

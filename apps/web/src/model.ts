@@ -5,6 +5,12 @@ import { ledgerEntryKinds, moneyEntryKinds, maxEntryCents, shareDurations } from
 import * as api from './api'
 
 const Text = Schema.String
+const Theme = Schema.Literals(['light', 'dark'])
+type Theme = typeof Theme.Type
+
+function setThemeColor(theme: Theme) {
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'dark' ? '#241F18' : '#F6F1E8')
+}
 const Household = Schema.Struct({ id: Text, name: Text, owner: Schema.Boolean })
 const EntryFields = {
   id: Text, kidId: Text, amountCents: Schema.Int, effectiveDate: Text, recordedAt: Text, parentId: Text,
@@ -41,6 +47,7 @@ const Action = Schema.Literals(['load', 'sendCode', 'verifyCode', 'signOut', 'cr
   'createShare', 'revokeShare', 'archive', 'restore', ...forms])
 
 export const Model = Schema.Struct({
+  theme: Theme,
   stage: Schema.Literals(['loading', 'email', 'code', 'household', 'dashboard', 'shared']),
   ...Dashboard.fields,
   invitation: Text,
@@ -68,6 +75,7 @@ export const Model = Schema.Struct({
 export type Model = typeof Model.Type
 
 export const Message = defineMessageUnion({
+  SelectedTheme: { theme: Theme },
   Edited: { field: Field, value: Text },
   Submitted: { action: Action, targetId: Schema.optionalKey(Text) },
   DismissedInvitation: {},
@@ -88,7 +96,7 @@ export const Message = defineMessageUnion({
 })
 export type Message = typeof Message.Type
 
-const blank: Model = {
+const blank: Omit<Model, 'theme'> = {
   stage: 'loading', parentId: null, household: null, ledger: null, parents: [],
   invitation: '', inviteEmail: '', inviteLink: '', shareLink: '', shareDuration: '7', sharedToken: '', sharedLedger: null,
   email: '', code: '', householdName: '', kidName: '', amount: '', description: '',
@@ -210,8 +218,9 @@ const clearInvitation = () => {
 
 export const init: Runtime.ApplicationInit<Model, Message> = () => {
   const sharedToken = tokenFromLocation('share')
+  const theme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light'
   const model: Model = {
-    ...blank, invitation: tokenFromLocation('invite'), sharedToken,
+    ...blank, theme, invitation: tokenFromLocation('invite'), sharedToken,
     stage: sharedToken ? 'shared' : 'loading', pending: true,
   }
   return { model, commands: [Run({ action: 'load', model })] }
@@ -219,6 +228,16 @@ export const init: Runtime.ApplicationInit<Model, Message> = () => {
 
 export const update = (model: Model, message: Message) =>
   Message.match<Update.Return<Model, Message>>(message, {
+    SelectedTheme: ({ theme }) => {
+      document.documentElement.dataset.theme = theme
+      setThemeColor(theme)
+      try {
+        localStorage.setItem('kid-cash-theme', theme)
+      } catch {
+        // Keep the current tab themed if the browser blocks persistence.
+      }
+      return { model: { ...model, theme } }
+    },
     Edited: ({ field, value }) => {
       if (field === 'shareDuration' && !Schema.is(ShareDuration)(value)) return { model }
       return { model: { ...model, [field]: value, error: '', status: '', writeId: '' } }
@@ -261,20 +280,20 @@ export const update = (model: Model, message: Message) =>
     ClosedForm: () => ({ model: { ...model, form: 'none', error: '' } }),
     Loaded: ({ parentId, household, ledger, parents }) => ({
       model: {
-        ...blank, parentId, household, ledger, parents, invitation: tokenFromLocation('invite'),
+        ...blank, theme: model.theme, parentId, household, ledger, parents, invitation: tokenFromLocation('invite'),
         selectedId: ledger?.kids.some(({ id }) => id === model.selectedId) ? model.selectedId : '',
         stage: household ? 'dashboard' : parentId ? 'household' : 'email',
       },
     }),
     SentCode: () => ({ model: { ...model, stage: 'code', code: '', pending: false } }),
-    SignedOut: () => ({ model: { ...blank, stage: 'email', invitation: model.invitation } }),
+    SignedOut: () => ({ model: { ...blank, theme: model.theme, stage: 'email', invitation: model.invitation } }),
     CreatedHousehold: ({ household }) => ({
       model: { ...model, household, ledger: { kids: [], entries: [] }, stage: 'dashboard', pending: false },
     }),
     LoadedShare: ({ ledger }) => ({ model: { ...model, sharedLedger: ledger, pending: false } }),
     AcceptedInvitation: () => {
       clearInvitation()
-      const next: Model = { ...blank, pending: true }
+      const next: Model = { ...blank, theme: model.theme, pending: true }
       return { model: next, commands: [Run({ action: 'load', model: next })] }
     },
     InvitedParent: ({ link }) => ({

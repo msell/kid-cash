@@ -1,3 +1,5 @@
+import lightIcon from './assets/starburst-8.svg'
+import darkIcon from './assets/crescent.svg'
 import { shareDurations, type LedgerEntry } from '@kid-cash/ledger/types'
 import type { Document, HtmlBuilder } from 'foldkit/html'
 import { localDate, Message, type Model } from './model'
@@ -278,7 +280,19 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
     body: h.div([], [
       h.header([h.Class('masthead')], [
         h.span([h.Class('brand')], ['Kid Cash']),
-        model.parentId ? signOut : '',
+        h.div([h.Class('masthead-actions')], [
+          h.div([h.Class('theme-toggle'), h.Role('group'), h.AriaLabel('Color theme')], [
+            h.button([
+              h.Type('button'), h.AriaLabel('Light theme'), h.AriaPressed(String(model.theme === 'light')),
+              h.OnClick(Message.SelectedTheme({ theme: 'light' })),
+            ], [h.img([h.Src(lightIcon), h.Alt(''), h.Width('22'), h.Height('22')])]),
+            h.button([
+              h.Type('button'), h.AriaLabel('Dark theme'), h.AriaPressed(String(model.theme === 'dark')),
+              h.OnClick(Message.SelectedTheme({ theme: 'dark' })),
+            ], [h.img([h.Src(darkIcon), h.Alt(''), h.Width('22'), h.Height('22')])]),
+          ]),
+          model.parentId ? signOut : '',
+        ]),
       ]),
       h.main([h.Class('page')], [content]),
     ]),

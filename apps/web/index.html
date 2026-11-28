@@ -1,14 +1,26 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#F6F1E8" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#241F18" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#F6F1E8" />
+    <script>
+      // Apply a saved choice before the stylesheet can paint the system theme.
+      let savedTheme
+      try {
+        savedTheme = localStorage.getItem('kid-cash-theme')
+      } catch {
+        // Storage can be unavailable in restricted browser contexts.
+      }
+      if (savedTheme === 'dark') {
+        document.documentElement.dataset.theme = 'dark'
+        document.querySelector('meta[name="theme-color"]').content = '#241F18'
+      }
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&amp;family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&amp;family=Sixtyfour+Convergence&amp;display=swap" />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&amp;family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&amp;family=Fontdiner+Swanky&amp;display=swap" />
     <title>Kid Cash</title>
   </head>
   <body>
