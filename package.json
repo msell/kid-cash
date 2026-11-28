@@ -2,14 +2,14 @@
   "name": "kid-cash",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.24.0",
+  "packageManager": "pnpm@12.23.0",
   "scripts": {
     "dev": "pnpm --parallel --filter './apps/*' dev",
     "build": "pnpm -r build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p apps/server && tsc --noEmit -p apps/web"
   },
   "devDependencies": {
-    "typescript": "^5.9.3",
-    "@types/node": "^24.0.0"
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.3"
   }
 }
