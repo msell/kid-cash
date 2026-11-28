@@ -173,8 +173,8 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
           h.div([h.Class('actions')], [submit(entryForm.save), button('Cancel', Message.ClosedForm(), true)]),
         ]),
       ])
-      content = h.div([], [
-        h.div([h.Class('heading')], [
+      content = h.div([h.Class('dashboard')], [
+        h.div([h.Class('heading household-heading')], [
           h.h1([], [model.household?.name ?? 'Household']),
           h.div([h.Class('actions')], [
             button('Refresh household', action('refresh'), true),
@@ -185,7 +185,7 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
         model.invitation ? h.p([], ['You already belong to a household. Sign out to use an invitation for a different email.']) : '',
         model.form === 'none' ? error : '',
         h.section([h.Class('kids'), h.AriaLabel('Kid profiles')], activeKids.map((profile) =>
-          h.article([h.Class('card kid')], [
+          h.article([h.Class(kid?.id === profile.id ? 'card kid selected-kid' : 'card kid')], [
             h.button([
               h.Type('button'), h.Class('kid-name'), h.Disabled(model.pending),
               h.OnClick(Message.SelectedKid({ id: profile.id })),
@@ -209,7 +209,7 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
         ]) : '',
         adjustment ? '' : form,
         kid ? h.section([h.Class('card ledger')], [
-          h.div([h.Class('heading')], [
+          h.div([h.Class('heading ledger-heading')], [
             h.h2([], [`${kid.name}’s ledger`]),
             kid.archived
               ? button('Restore profile', action('restore'), true)
