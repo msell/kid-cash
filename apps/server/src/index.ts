@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import { cleanName, errorResponse, isId, parseAward, parseKid, type Env } from './contracts'
+import { cleanName, errorResponse, isId, parseMoneyEntry, parseKid, type Env } from './contracts'
 
 export { HouseholdLedgerDO, SyncBackendDO } from './household-ledger'
 
@@ -12,7 +12,7 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 
 async function handle(request: Request, env: Env): Promise<Response> {
   const path = new URL(request.url).pathname
-  const scope = path.match(/^\/api\/households\/([^/]+)(?:\/(kids|awards))?$/)
+  const scope = path.match(/^\/api\/households\/([^/]+)(?:\/(kids|awards|spends))?$/)
   if (path !== '/api/households' && !scope) return errorResponse('Page not found.', 404)
   const token = request.headers.get('Authorization')?.match(/^Bearer (\S+)$/i)?.[1]
   if (!token) return errorResponse('Sign in to continue.', 401)
@@ -62,10 +62,11 @@ async function handle(request: Request, env: Env): Promise<Response> {
     if (!data) return errorResponse('Check the kid’s name and initial balance.', 400)
     return ledger.run(householdId, { type: 'addKid', actor: user.id, data })
   }
-  if (resource === 'awards' && request.method === 'POST') {
-    const data = parseAward(await readBody(request))
-    if (!data) return errorResponse('Enter a positive award amount with up to two decimal places.', 400)
-    return ledger.run(householdId, { type: 'award', actor: user.id, data })
+  if ((resource === 'awards' || resource === 'spends') && request.method === 'POST') {
+    const data = parseMoneyEntry(await readBody(request))
+    const type = resource === 'awards' ? 'award' : 'spend'
+    if (!data) return errorResponse(`Check the ${type} amount, effective date, and description.`, 400)
+    return ledger.run(householdId, { type, actor: user.id, data })
   }
   return errorResponse('Method not allowed.', 405)
 }

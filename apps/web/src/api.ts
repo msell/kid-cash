@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
-import type { AddKid, Award, Household, HouseholdLedger } from '@kid-cash/ledger/types'
+import type { AddKid, Household, HouseholdLedger, RecordMoney } from '@kid-cash/ledger/types'
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
@@ -57,4 +57,5 @@ export async function loadDashboard() {
 
 export const createHousehold = (name: string) => request<Household>('', { name })
 export const addKid = (householdId: string, kid: AddKid) => request<HouseholdLedger>(`/${householdId}/kids`, kid)
-export const award = (householdId: string, award: Award) => request<HouseholdLedger>(`/${householdId}/awards`, award)
+export const recordMoney = (householdId: string, kind: 'award' | 'spend', entry: RecordMoney) =>
+  request<HouseholdLedger>(`/${householdId}/${kind}s`, entry)

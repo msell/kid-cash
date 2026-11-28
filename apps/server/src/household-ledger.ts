@@ -80,23 +80,29 @@ export class HouseholdLedgerDO extends DurableObject<Env> implements ClientDoWit
 
         if (!existing) store.commit(events.kidAdded({ ...kid, ...attribution }))
       } else {
-        const award = operation.data
-        if (!store.query(tables.kids.where({ id: award.kidId }).first())) {
+        const entry = operation.data
+        const kind = operation.type
+        const amountCents = kind === 'spend' ? -entry.amountCents : entry.amountCents
+        if (!store.query(tables.kids.where({ id: entry.kidId }).first())) {
           return errorResponse('Kid profile not found.', 404)
         }
-        const existing = store.query(tables.entries.where({ id: award.id }).first())
+        const existing = store.query(tables.entries.where({ id: entry.id }).first())
         if (existing && (
-          existing.parentId !== actor || existing.kidId !== award.kidId || existing.amountCents !== award.amountCents ||
-          existing.description !== award.description || existing.effectiveDate !== award.effectiveDate
+          existing.parentId !== actor || existing.kind !== kind || existing.kidId !== entry.kidId ||
+          existing.amountCents !== amountCents ||
+          existing.description !== entry.description || existing.effectiveDate !== entry.effectiveDate
         )) return errorResponse('This request ID was already used.', 409)
 
         if (!existing) {
-          const balance = store.query(tables.entries.where({ kidId: award.kidId }))
+          const balance = store.query(tables.entries.where({ kidId: entry.kidId }))
             .reduce((sum, entry) => sum + BigInt(entry.amountCents), 0n)
-          if (balance + BigInt(award.amountCents) > BigInt(Number.MAX_SAFE_INTEGER)) {
-            return errorResponse('This award would take the balance over the supported limit.', 400)
+          const nextBalance = balance + BigInt(amountCents)
+          const limit = BigInt(Number.MAX_SAFE_INTEGER)
+          if (nextBalance < -limit || nextBalance > limit) {
+            return errorResponse(`This ${kind} would take the balance outside the supported range.`, 400)
           }
-          store.commit(events.awardRecorded({ ...award, ...attribution }))
+          const record = kind === 'award' ? events.awardRecorded : events.spendRecorded
+          store.commit(record({ ...entry, ...attribution, amountCents }))
         }
       }
 

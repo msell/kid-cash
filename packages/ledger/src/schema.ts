@@ -1,4 +1,5 @@
 import { Events, makeSchema, Schema, State } from '@livestore/livestore'
+import { ledgerEntryKinds } from './types'
 
 export const tables = {
   kids: State.SQLite.table({
@@ -16,7 +17,7 @@ export const tables = {
     columns: {
       id: State.SQLite.text({ primaryKey: true }),
       kidId: State.SQLite.text(),
-      kind: State.SQLite.text({ schema: Schema.Literals(['opening', 'award']) }),
+      kind: State.SQLite.text({ schema: Schema.Literals(ledgerEntryKinds) }),
       amountCents: State.SQLite.integer(),
       description: State.SQLite.text(),
       effectiveDate: State.SQLite.text(),
@@ -33,6 +34,14 @@ const attribution = {
   parentId: Schema.String,
 }
 
+const moneyEntry = Schema.Struct({
+  id: Schema.String,
+  kidId: Schema.String,
+  amountCents: Schema.Int,
+  description: Schema.String,
+  ...attribution,
+})
+
 export const events = {
   kidAdded: Events.synced({
     name: 'v1.KidAdded',
@@ -45,13 +54,11 @@ export const events = {
   }),
   awardRecorded: Events.synced({
     name: 'v1.AwardRecorded',
-    schema: Schema.Struct({
-      id: Schema.String,
-      kidId: Schema.String,
-      amountCents: Schema.Int,
-      description: Schema.String,
-      ...attribution,
-    }),
+    schema: moneyEntry,
+  }),
+  spendRecorded: Events.synced({
+    name: 'v1.SpendRecorded',
+    schema: moneyEntry,
   }),
 }
 
@@ -74,6 +81,7 @@ const materializers = State.SQLite.materializers(events, {
     ]
   },
   'v1.AwardRecorded': (award) => tables.entries.insert({ ...award, kind: 'award' }),
+  'v1.SpendRecorded': (spend) => tables.entries.insert({ ...spend, kind: 'spend' }),
 })
 
 export const schema = makeSchema({

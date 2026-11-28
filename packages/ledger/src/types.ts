@@ -2,10 +2,12 @@ export type Household = { id: string; name: string }
 
 export type Kid = { id: string; name: string; balanceCents: number }
 
+export const ledgerEntryKinds = ['opening', 'award', 'spend'] as const
+
 export type LedgerEntry = {
   id: string
   kidId: string
-  kind: 'opening' | 'award'
+  kind: typeof ledgerEntryKinds[number]
   amountCents: number
   description: string
   effectiveDate: string
@@ -22,7 +24,7 @@ export type AddKid = {
   effectiveDate: string
 }
 
-export type Award = {
+export type RecordMoney = {
   id: string
   kidId: string
   amountCents: number

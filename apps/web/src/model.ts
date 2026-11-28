@@ -1,7 +1,7 @@
 import { Effect, Schema } from 'effect'
 import { Command, Runtime, Update } from 'foldkit'
 import { defineMessageUnion } from 'foldkit/message'
-import { maxEntryCents } from '@kid-cash/ledger/types'
+import { ledgerEntryKinds, maxEntryCents } from '@kid-cash/ledger/types'
 import * as api from './api'
 
 const Text = Schema.String
@@ -9,7 +9,7 @@ const Household = Schema.Struct({ id: Text, name: Text })
 const Ledger = Schema.Struct({
   kids: Schema.Array(Schema.Struct({ id: Text, name: Text, balanceCents: Schema.Int })),
   entries: Schema.Array(Schema.Struct({
-    id: Text, kidId: Text, kind: Schema.Literals(['opening', 'award']),
+    id: Text, kidId: Text, kind: Schema.Literals(ledgerEntryKinds),
     amountCents: Schema.Int, description: Text, effectiveDate: Text, recordedAt: Text, parentId: Text,
   })),
 })
@@ -18,8 +18,8 @@ const Dashboard = Schema.Struct({
   household: Schema.NullOr(Household),
   ledger: Schema.NullOr(Ledger),
 })
-const Field = Schema.Literals(['email', 'code', 'householdName', 'kidName', 'amount', 'description'])
-const Action = Schema.Literals(['load', 'sendCode', 'verifyCode', 'signOut', 'createHousehold', 'addKid', 'award'])
+const Field = Schema.Literals(['email', 'code', 'householdName', 'kidName', 'amount', 'description', 'effectiveDate'])
+const Action = Schema.Literals(['load', 'sendCode', 'verifyCode', 'signOut', 'createHousehold', 'addKid', 'award', 'spend'])
 
 export const Model = Schema.Struct({
   stage: Schema.Literals(['loading', 'email', 'code', 'household', 'dashboard']),
@@ -31,7 +31,7 @@ export const Model = Schema.Struct({
   amount: Text,
   description: Text,
   selectedId: Text,
-  form: Schema.Literals(['none', 'addKid', 'award']),
+  form: Schema.Literals(['none', 'addKid', 'award', 'spend']),
   writeId: Text,
   effectiveDate: Text,
   pending: Schema.Boolean,
@@ -45,7 +45,7 @@ export const Message = defineMessageUnion({
   Submitted: { action: Action },
   ChangedEmail: {},
   SelectedKid: { id: Text },
-  OpenedForm: { form: Schema.Literals(['addKid', 'award']), id: Text },
+  OpenedForm: { form: Schema.Literals(['addKid', 'award', 'spend']), id: Text },
   ClosedForm: {},
   Loaded: Dashboard.fields,
   SentCode: {},
@@ -72,7 +72,7 @@ export function parseCents(input: string): number | undefined {
   return sign === '-' && value !== 0 ? -value : value
 }
 
-function localDate() {
+export function localDate() {
   const today = new Date()
   return [
     today.getFullYear(),
@@ -113,12 +113,15 @@ const Run = Command.define('Run', {
             })
             return Message.SavedLedger({ ledger })
           }
-          case 'award': {
-            const ledger = await api.award(model.household!.id, {
+          case 'award':
+          case 'spend': {
+            const amountCents = parseCents(model.amount)
+            if (!model.household || amountCents === undefined) throw new Error('Could not record this entry.')
+            const ledger = await api.recordMoney(model.household.id, action, {
               id: model.writeId,
               effectiveDate: model.effectiveDate,
               kidId: model.selectedId,
-              amountCents: parseCents(model.amount)!,
+              amountCents,
               description: model.description.trim(),
             })
             return Message.SavedLedger({ ledger })
@@ -139,18 +142,18 @@ export const init: Runtime.ApplicationInit<Model, Message> = () => ({
 export const update = (model: Model, message: Message) =>
   Message.match<Update.Return<Model, Message>>(message, {
     Edited: ({ field, value }) => ({
-      model: { ...model, [field]: value, error: '', status: '', writeId: '', effectiveDate: '' },
+      model: { ...model, [field]: value, error: '', status: '', writeId: '' },
     }),
     Submitted: ({ action }) => {
       if (model.pending) return { model }
       const amount = parseCents(model.amount)
       if (
         (action === 'addKid' && model.amount.trim() !== '' && amount === undefined) ||
-        (action === 'award' && (amount === undefined || amount <= 0))
+        ((action === 'award' || action === 'spend') && (amount === undefined || amount <= 0))
       ) {
         return { model: { ...model, error: 'Enter a valid USD amount with up to two decimal places.' } }
       }
-      const write = action === 'award' || action === 'addKid'
+      const write = action === 'award' || action === 'spend' || action === 'addKid'
       const next = {
         ...model, pending: true, error: '', status: '',
         ...(write ? {
@@ -165,7 +168,7 @@ export const update = (model: Model, message: Message) =>
     OpenedForm: ({ form, id }) => ({
       model: {
         ...model, form, selectedId: id || model.selectedId, kidName: '', amount: '', description: '',
-        error: '', status: '', writeId: '', effectiveDate: '',
+        error: '', status: '', writeId: '', effectiveDate: form === 'addKid' ? '' : localDate(),
       },
     }),
     ClosedForm: () => ({ model: { ...model, form: 'none', error: '' } }),

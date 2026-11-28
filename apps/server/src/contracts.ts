@@ -1,11 +1,11 @@
-import type { AddKid, Award } from '@kid-cash/ledger/types'
+import type { AddKid, RecordMoney } from '@kid-cash/ledger/types'
 import { maxEntryCents } from '@kid-cash/ledger/types'
 import type { CfTypes, SyncBackendRpcInterface } from '@livestore/sync-cf/cf-worker'
 
 export type LedgerRequest =
   | { type: 'read' }
   | { type: 'addKid'; actor: string; data: AddKid }
-  | { type: 'award'; actor: string; data: Award }
+  | { type: 'award' | 'spend'; actor: string; data: RecordMoney }
 
 interface HouseholdLedgerBinding {
   __DURABLE_OBJECT_BRAND: never
@@ -43,7 +43,7 @@ export function parseKid(input: Record<string, unknown>): AddKid | undefined {
   }
 }
 
-export function parseAward(input: Record<string, unknown>): Award | undefined {
+export function parseMoneyEntry(input: Record<string, unknown>): RecordMoney | undefined {
   const { id, kidId, amountCents, effectiveDate, description = '' } = input
   if (
     isId(id) && isId(kidId) && isMoney(amountCents) && amountCents > 0 && isDate(effectiveDate) &&

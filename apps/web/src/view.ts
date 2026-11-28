@@ -1,5 +1,5 @@
 import type { Document, HtmlBuilder } from 'foldkit/html'
-import { Message, type Model } from './model'
+import { localDate, Message, type Model } from './model'
 
 const dollars = new Intl.NumberFormat('en-US')
 function formatMoney(cents: number) {
@@ -7,6 +7,7 @@ function formatMoney(cents: number) {
   const remainder = String(amount % 100n).padStart(2, '0')
   return `${cents < 0 ? '-' : ''}$${dollars.format(amount / 100n)}.${remainder}`
 }
+const entryLabels = { opening: 'Opening balance', award: 'Award', spend: 'Spend' }
 const calendar = new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' })
 
 export function view(model: Model, h: HtmlBuilder<Message>): Document {
@@ -83,10 +84,12 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
       const entries = model.ledger?.entries.filter(({ kidId }) => kidId === kid?.id) ?? []
       const moneyInput = h.input([
         h.Id('amount'), h.InputMode('decimal'), h.Disabled(model.pending), h.Value(model.amount),
-        h.Placeholder('0.00'), h.Required(model.form === 'award'), edit('amount'),
+        h.Placeholder('0.00'), h.Required(model.form !== 'addKid'), edit('amount'),
       ])
+      const spend = model.form === 'spend'
+      const entryHeading = spend ? `Record spending for ${kid?.name ?? ''}` : `Award ${kid?.name ?? ''}`
       const form = model.form === 'none' ? '' : h.section([h.Class('card')], [
-        h.h2([], [model.form === 'addKid' ? 'Add a kid' : `Award ${kid?.name ?? ''}`]),
+        h.h2([], [model.form === 'addKid' ? 'Add a kid' : entryHeading]),
         h.form([h.OnSubmit(Message.Submitted({ action: model.form }))], model.form === 'addKid' ? [
           h.label([h.For('kid-name')], ['Kid’s name']),
           h.input([
@@ -98,15 +101,20 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
           error,
           h.div([h.Class('actions')], [submit('Add kid'), button('Cancel', Message.ClosedForm(), true)]),
         ] : [
-          h.label([h.For('amount')], ['Award amount in USD']),
+          h.label([h.For('amount')], [spend ? 'Spend amount in USD' : 'Award amount in USD']),
           moneyInput,
           h.label([h.For('description')], ['Description (optional)']),
           h.input([
             h.Id('description'), h.Disabled(model.pending), h.Value(model.description),
             h.Attribute('maxlength', '200'), edit('description'),
           ]),
+          h.label([h.For('effective-date')], ['Effective date']),
+          h.input([
+            h.Id('effective-date'), h.Type('date'), h.Required(true), h.Disabled(model.pending),
+            h.Value(model.effectiveDate), h.Attribute('max', localDate()), edit('effectiveDate'),
+          ]),
           error,
-          h.div([h.Class('actions')], [submit('Save award'), button('Cancel', Message.ClosedForm(), true)]),
+          h.div([h.Class('actions')], [submit(spend ? 'Save spend' : 'Save award'), button('Cancel', Message.ClosedForm(), true)]),
         ]),
       ])
       content = h.div([], [
@@ -124,7 +132,10 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
               h.AriaExpanded(kid?.id === profile.id),
             ], [profile.name]),
             h.p([h.Class('balance')], [formatMoney(profile.balanceCents)]),
-            button('Award', Message.OpenedForm({ form: 'award', id: profile.id }), true),
+            h.div([h.Class('actions')], [
+              button('Award', Message.OpenedForm({ form: 'award', id: profile.id }), true),
+              button('Spend', Message.OpenedForm({ form: 'spend', id: profile.id }), true),
+            ]),
           ]),
         )),
         kids.length === 0 && model.form === 'none'
@@ -136,7 +147,7 @@ export function view(model: Model, h: HtmlBuilder<Message>): Document {
           entries.length === 0 ? h.p([h.Class('muted')], ['No entries yet.']) : h.ul([], entries.map((entry) =>
             h.li([], [
               h.div([], [
-                h.strong([], [entry.kind === 'opening' ? 'Opening balance' : 'Award']),
+                h.strong([], [entryLabels[entry.kind]]),
                 entry.description ? h.p([], [entry.description]) : '',
                 h.small([], [
                   calendar.format(new Date(`${entry.effectiveDate}T00:00:00Z`)),
